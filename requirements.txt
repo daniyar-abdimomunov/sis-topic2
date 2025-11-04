@@ -1,0 +1,5 @@
+dro
+jupyterlab
+numpy
+matplotlib
+pandas
