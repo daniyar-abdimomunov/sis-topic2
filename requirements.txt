@@ -1,4 +1,3 @@
-dro
 jupyterlab
 numpy
 matplotlib
