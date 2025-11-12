@@ -1,0 +1,5 @@
+Datasets,Age,Sex,Race,Religion,Marital Status/ Family Status,Nationality,Disability Status
+German Credit (UCI),age,personal_status_sex,-,-,-,foreign_worker,-
+Taiwan Credit (UCI),AGE,SEX,-,-,MARRIAGE,-,-
+PKDD,age,sex,-,-,marital_status,-,-
+GMSC (Kaggle),Age,-,-,-,NumberOfDependents,-,-
