@@ -1,6 +1,10 @@
+fairlearn
 jupyterlab
 numpy
 matplotlib
 pandas
+plotly
 scikit-learn
+torch
 ucimlrepo
+xgboost
