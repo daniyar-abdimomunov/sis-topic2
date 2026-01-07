@@ -2,3 +2,5 @@ jupyterlab
 numpy
 matplotlib
 pandas
+scikit-learn
+ucimlrepo
