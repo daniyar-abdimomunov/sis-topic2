@@ -6,5 +6,6 @@ pandas
 plotly
 scikit-learn
 torch
+tqdm
 ucimlrepo
 xgboost
