@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 
 from models.nn import BaseNN
 from fair_penalties.leo import LEO
+from fair_penalties.abpc import ABPC
 
 class FairNN(BaseNN):
     def __init__(
@@ -18,7 +19,7 @@ class FairNN(BaseNN):
         self.penalty_term = penalty_term
         match self.penalty_term:
             case 'LEO': self.l = LEO()
-            #case 'ABPC': self.l = ABPC()
+            case 'ABPC': self.l = ABPC()
             #case 'MMD2': self.l = MMD2()
             case _:
                 self.penalty_term = 'LEO'
