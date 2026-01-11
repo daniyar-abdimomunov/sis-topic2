@@ -82,13 +82,17 @@ class BaseNN(Module):
                 pbar.set_postfix({"loss": self.history['Loss'][-1]})
         return
 
-    def plot_history(self):
+    def prep_history_plot(self):
         for loss in self.history.keys():
             plt.plot(self.history[loss], label=loss)
-        plt.ylim(0, )
         plt.title(f'Loss History\n')
         plt.xlabel('Epoch')
         plt.legend()
+        plt.ylim(0, )
+        return
+
+    def plot_history(self):
+        self.prep_history_plot()
         plt.show()
         return
 
