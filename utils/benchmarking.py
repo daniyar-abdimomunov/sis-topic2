@@ -66,6 +66,7 @@ class Benchmarking:
             'XGBoost': 'dash',
             'RFC': 'dash',
             'NN': 'dash',
+            'fairNN-LEO': '0',
         }
 
         fig = line_polar(

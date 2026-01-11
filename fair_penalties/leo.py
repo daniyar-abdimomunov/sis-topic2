@@ -1,5 +1,5 @@
-import torch
-from torch import Tensor
+from torch import abs, mean, log, tensor,Tensor
+
 from fair_penalties.base import BaseFairPenalty, using_numpy
 
 class LEO(BaseFairPenalty):
@@ -20,7 +20,7 @@ class LEO(BaseFairPenalty):
 
         # Avoid empty groups
         if probs_y1.numel() == 0:
-            return torch.tensor(0.0, device=probs.device)
+            return tensor(0.0, device=probs.device)
 
         # separate predictions by sensitive attribute
         probs_s0 = probs_y1[s_y1 == 0]
@@ -28,14 +28,14 @@ class LEO(BaseFairPenalty):
 
         # Avoid empty groups
         if probs_s1.numel() == 0 or probs_s0.numel() == 0:
-            return torch.tensor(0.0, device=probs.device)
+            return tensor(0.0, device=probs.device)
 
         # compute expected means
-        E_s0 = torch.mean(1 + torch.log(probs_s0 + self.eps))
-        E_s1 = torch.mean(1 + torch.log(probs_s1 + self.eps))
+        E_s0 = mean(1 + log(probs_s0 + self.eps))
+        E_s1 = mean(1 + log(probs_s1 + self.eps))
 
         # find absolute difference between expected values
-        leo = torch.abs(E_s1 - E_s0)
+        leo = abs(E_s1 - E_s0)
 
         return leo
 

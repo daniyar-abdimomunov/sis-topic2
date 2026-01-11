@@ -1,6 +1,6 @@
-from torch.nn import Module
-from torch import Tensor
 from numpy import ndarray
+from torch import Tensor
+from torch.nn import Module
 
 class BaseFairPenalty(Module):
     def __init__(self):
