@@ -1,7 +1,6 @@
 from torch import empty, Tensor
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
-import matplotlib.pyplot as plt
 
 from models.nn import BaseNN
 from fair_penalties.leo import LEO
@@ -25,11 +24,6 @@ class FairNN(BaseNN):
             case _:
                 self.penalty_term = 'LEO'
                 self.l = LEO()
-        self.history = {
-            'Loss': [],
-            'Base Loss': [],
-            penalty_term: [],
-        }
 
     def criterion(
             self,
@@ -41,8 +35,13 @@ class FairNN(BaseNN):
         fair_penalty = self.penalty_lambda * self.l(proba, labels, s)
 
         loss = base_loss + fair_penalty
+        batch_losses = {
+            'Loss': loss.item(),
+            'Base Loss': base_loss.item(),
+            self.penalty_term : fair_penalty.item(),
+        }
 
-        return loss, base_loss, fair_penalty
+        return loss, batch_losses
 
 
     def fit(
@@ -50,47 +49,52 @@ class FairNN(BaseNN):
             X: Tensor,
             y: Tensor,
             s: Tensor | None = None,
+            val_X: Tensor | None  = None,
+            val_y: Tensor | None  = None,
+            val_s: Tensor | None  = None,
             batch_size: int = 128,
             epochs: int = 100,
     ):
         if s is None:
             raise Exception('Tensor `s` of sensitive attributes must be provided.')
         dataset = TensorDataset(X, y, s)
-        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
         total_batches = epochs * len(train_loader)
 
-        self.model.train()
         with tqdm(total=total_batches, unit="batch") as pbar:
             for epoch in range(epochs):
-                for loss_name in self.history.keys():
-                    self.history[loss_name].append(0)
+                self.model.train()
+                history_epoch= dict()
 
                 for inputs, labels, sens in train_loader:
                     inputs, labels, sens = inputs.to(self.device).float(), labels.to(self.device).float(), sens.to(self.device).float()
                     self.optimizer.zero_grad()
 
                     proba = self.model(inputs)
-                    loss, base_loss, fair_penalty = self.criterion(proba, labels, sens)
-                    # sum up all batch losses for epoch loss
-                    for loss_name, batch_loss in zip(self.history.keys(), [loss, base_loss, fair_penalty]):
-                        self.history[loss_name][-1] += batch_loss.item()
-
+                    loss, batch_losses = self.criterion(proba, labels, sens)
                     loss.backward()
                     self.optimizer.step()
 
                     pbar.update(1)
+                    for k, v in batch_losses.items():
+                        v /= len(train_loader)
+                        history_epoch[k] = v + history_epoch[k] if k in history_epoch.keys() else v
 
-                # get average losses for the epoch
-                for loss_name in self.history.keys():
-                    self.history[loss_name][-1] /= len(train_loader)
-                pbar.set_postfix({"loss": self.history['Loss'][-1]})
+                # track validation scores
+                if val_X is not None and val_y is not None:
+                    history_epoch.update(self.val_step(val_X, val_y, val_s))
+
+                self.history.append(history_epoch)
+                pbar.set_postfix({'loss': self.history[-1]['Loss']})
         return
 
     def prep_history_plot(self):
-        super(FairNN, self).prep_history_plot()
-        plt.title(f'Loss History\n'
-                  f'Penalty Term:{self.penalty_term}; Penalty Lambda:{self.penalty_lambda}')
-        return
+        fig = super(FairNN, self).prep_history_plot()
+        fig.update_layout(
+            title=f'Training History (Penalty Term: {self.penalty_term}; Penalty Lambda: {self.penalty_lambda})'
+        )
+        return fig
+
 
 
 
