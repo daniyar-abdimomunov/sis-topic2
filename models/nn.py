@@ -1,5 +1,5 @@
 import matplotlib.pyplot as plt
-from torch import device, no_grad, Tensor
+from torch import device, manual_seed, no_grad, Tensor
 from torch.nn import BCELoss, Dropout, GELU, Linear, Module, Sequential, Sigmoid
 from torch.optim import Adam
 from torch.utils.data import DataLoader, TensorDataset
@@ -12,9 +12,11 @@ class BaseNN(Module):
             hidden_units: int = 256,
             dropout_rate: float = 0.1,
             device: device = device("cpu"),
+            seed: int = None
     ):
         super(BaseNN, self).__init__()
         self.device = device
+        manual_seed(seed) if seed is not None else None
 
         layers = [
             Linear(input_dim, hidden_units),
