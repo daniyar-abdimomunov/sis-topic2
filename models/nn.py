@@ -1,4 +1,8 @@
-import matplotlib.pyplot as plt
+from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
+from numpy import ndarray
+from pandas import DataFrame
+from plotly.subplots import make_subplots
+from sklearn.metrics import accuracy_score, roc_auc_score, average_precision_score
 from torch import device, manual_seed, no_grad, Tensor
 from torch.nn import BCELoss, Dropout, GELU, Linear, Module, Sequential, Sigmoid
 from torch.optim import Adam
@@ -36,7 +40,7 @@ class BaseNN(Module):
         self.model.to(self.device)
         self.loss = BCELoss()
         self.optimizer = Adam(self.model.parameters())
-        self.history = {'Loss': []}
+        self.history = list(dict())
         return
 
     def forward(self, X: Tensor) -> Tensor:
@@ -48,54 +52,111 @@ class BaseNN(Module):
             labels: Tensor,
     ):
         loss = self.loss(proba, labels)
-        return loss
+        batch_losses = {'Loss' : loss.item()}
+        return loss, batch_losses
 
     def fit(
             self,
             X: Tensor,
             y: Tensor,
+            val_X: Tensor | None = None,
+            val_y: Tensor | None = None,
+            val_s: Tensor | None = None,
             batch_size: int = 128,
             epochs: int = 100
     ):
         dataset = TensorDataset(X, y)
-        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
         total_batches = epochs * len(train_loader)
 
-        self.model.train()
         with tqdm(total=total_batches, unit="batch") as pbar:
             for epoch in range(epochs):
-                self.history['Loss'].append(0)
+                self.model.train()
+                history_epoch= dict()
 
                 for inputs, labels in train_loader:
                     inputs, labels = inputs.to(self.device).float(), labels.to(self.device).float()
                     self.optimizer.zero_grad()
 
                     proba = self.model(inputs)
-                    loss = self.criterion(proba, labels)
-                    self.history['Loss'][-1] += loss.item()
-
+                    loss, batch_losses = self.criterion(proba, labels)
                     loss.backward()
                     self.optimizer.step()
 
                     pbar.update(1)
+                    for k, v in batch_losses.items():
+                        v /= len(train_loader)
+                        history_epoch[k] = v + history_epoch[k] if k in history_epoch.keys() else v
 
-                # get average loss for the epoch
-                self.history['Loss'][-1] /= len(train_loader)
-                pbar.set_postfix({"loss": self.history['Loss'][-1]})
+                # track validation scores
+                if val_X is not None and val_y is not None:
+                    history_epoch.update(self.val_step(val_X, val_y, val_s))
+
+                self.history.append(history_epoch)
+                pbar.set_postfix({'loss': self.history[-1]['Loss']})
         return
+
+    def val_step(
+            self,
+            val_X: Tensor,
+            val_y: Tensor | ndarray,
+            val_s: Tensor | ndarray | None = None,
+            threshold: float = 0.5,
+    ):
+        self.model.eval()
+        val_proba = self.model(val_X).detach().numpy()
+        val_label = val_proba >= threshold
+
+        evaluation = {
+            'Accuracy':  accuracy_score(val_y, val_label),
+            'ROC-AUC': roc_auc_score(val_y, val_proba),
+            'PR-AUC': average_precision_score(val_y, val_proba),
+        }
+
+        if val_s is not None:
+            evaluation.update({
+                'Demographic Parity': demographic_parity_ratio(val_y, val_label, sensitive_features=val_s),
+                'Equalised Odds': equalized_odds_ratio(val_y, val_label, sensitive_features=val_s)
+            })
+
+        for key in evaluation.copy().keys():
+            evaluation[f'Eval {key}'] = evaluation.pop(key)
+
+        return evaluation
 
     def prep_history_plot(self):
-        for loss in self.history.keys():
-            plt.plot(self.history[loss], label=loss)
-        plt.title(f'Loss History\n')
-        plt.xlabel('Epoch')
-        plt.legend()
-        plt.ylim(0, )
-        return
+        h = DataFrame(self.history)
+
+        val_cols = [col for col in h.columns if col.lower().startswith('eval')]
+        loss_cols = list(set(h.columns) - set(val_cols))
+
+        fig1 = h.plot(y=val_cols,line_dash_sequence=['dash'],backend='plotly')
+        fig1.update_layout(yaxis_range=[0, 1])
+        fig2 = h.plot(
+            y=loss_cols,
+            title='Loss History',
+            backend='plotly',
+        )
+
+        fig = make_subplots(
+            rows=1,
+            cols=2,
+            subplot_titles=(
+                "Loss (*lower is better)",
+                "Evaluation Metrics (*higher is better)")
+            )
+        for i, figure in enumerate([fig2, fig1]):
+            for trace in range(len(figure["data"])):
+                fig.add_trace(figure["data"][trace], row=1, col=i + 1)
+
+        fig.update_layout(
+            title='Training History',
+            xaxis_title='Epoch')
+        return fig
 
     def plot_history(self):
-        self.prep_history_plot()
-        plt.show()
+        fig = self.prep_history_plot()
+        fig.show()
         return
 
     def predict(
