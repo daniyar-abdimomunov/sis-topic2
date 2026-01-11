@@ -82,10 +82,11 @@ class Benchmarking:
             line_dash='model_name',
             line_dash_map=line_dash_map,
             start_angle=72,
-            title=f'Evaluation of Models',
-            subtitle=f'dataset: {ds}',
+            title=f'Evaluation of Models - Dataset: {ds}',
+            subtitle=f'*higher is better for all metrics',
             hover_name='model_name',
             **kwargs,
         )
+        fig.update_layout(legend_title_text='Model Name')
 
         fig.show()
