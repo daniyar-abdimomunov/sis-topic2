@@ -47,6 +47,7 @@ class Benchmarking:
             ds_key,
             models: list[str] = None,
             metrics: list[str] = None,
+            start_angle: int = 72,
             **kwargs,
     ):
 
@@ -87,7 +88,7 @@ class Benchmarking:
             color_discrete_map=color_discrete_map,
             line_dash='model_name',
             line_dash_map=line_dash_map,
-            start_angle=72,
+            start_angle=start_angle,
             title=f'Evaluation of Models - Dataset: {ds_key}',
             subtitle=f'*higher is better for all metrics',
             hover_name='model_name',
@@ -95,4 +96,4 @@ class Benchmarking:
         )
         fig.update_layout(legend_title_text='Model Name')
 
-        fig.show()
+        return fig
