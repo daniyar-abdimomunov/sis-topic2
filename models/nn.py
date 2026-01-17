@@ -55,18 +55,14 @@ class BaseNN(Module):
         batch_losses = {'Loss' : loss.item()}
         return loss, batch_losses
 
-    def fit(
+    def fit_loop(
             self,
-            X: Tensor,
-            y: Tensor,
+            train_loader: DataLoader,
             val_X: Tensor | None = None,
             val_y: Tensor | None = None,
             val_s: Tensor | None = None,
-            batch_size: int = 128,
-            epochs: int = 100
+            epochs: int = 100,
     ):
-        dataset = TensorDataset(X, y)
-        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
         total_batches = epochs * len(train_loader)
 
         with tqdm(total=total_batches, unit="batch") as pbar:
@@ -74,12 +70,13 @@ class BaseNN(Module):
                 self.model.train()
                 history_epoch= dict()
 
-                for inputs, labels in train_loader:
-                    inputs, labels = inputs.to(self.device).float(), labels.to(self.device).float()
+                for batch in train_loader:
+                    batch = [d.to(self.device).float() for d in batch]
+                    inputs = batch.pop(0)
                     self.optimizer.zero_grad()
 
                     proba = self.model(inputs)
-                    loss, batch_losses = self.criterion(proba, labels)
+                    loss, batch_losses = self.criterion(proba, *batch)
                     loss.backward()
                     self.optimizer.step()
 
@@ -94,6 +91,21 @@ class BaseNN(Module):
 
                 self.history.append(history_epoch)
                 pbar.set_postfix({'loss': self.history[-1]['Loss']})
+        return
+
+    def fit(
+            self,
+            X,
+            y,
+            val_X: Tensor | None = None,
+            val_y: Tensor | None = None,
+            val_s: Tensor | None = None,
+            batch_size: int = 128,
+            epochs: int = 100,
+    ):
+        dataset = TensorDataset(X, y)
+        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
+        self.fit_loop(train_loader, val_X, val_y, val_s, epochs)
         return
 
     def val_step(
