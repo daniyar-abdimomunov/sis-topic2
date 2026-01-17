@@ -13,17 +13,17 @@ class Benchmarking:
 
     def evaluate(
             self,
-            ds: str,
+            ds_key: str,
             model_name: str,
             y_test: Tensor | ndarray,
             s_test: Tensor | ndarray,
             y_pred: Tensor | ndarray,
             proba_pred: Tensor | ndarray,
     ):
-        if ds not in self.evaluation.keys():
-            self.evaluation[ds] = dict()
+        if ds_key not in self.evaluation.keys():
+            self.evaluation[ds_key] = dict()
 
-        self.evaluation[ds][model_name] = {
+        self.evaluation[ds_key][model_name] = {
             'Accuracy': accuracy_score(y_test, y_pred),
             'ROC-AUC': roc_auc_score(y_test, proba_pred),
             'PR-AUC': average_precision_score(y_test, proba_pred),
@@ -33,18 +33,18 @@ class Benchmarking:
         return
 
     def prepare_df(self):
-        for ds in self.evaluation.keys():
-            results_ds = DataFrame.from_dict(self.evaluation[ds])
+        for ds_key in self.evaluation.keys():
+            results_ds = DataFrame.from_dict(self.evaluation[ds_key])
             results_ds = results_ds.reset_index(names=['metric'])
             results_ds = results_ds.fillna(0)
             results_ds = results_ds.melt(id_vars=['metric'], var_name='model_name', value_name='value')
             results_ds = results_ds.reset_index(drop=True)
-            self.results[ds] = results_ds
+            self.results[ds_key] = results_ds
         return self.results
 
     def plot_polar(
             self,
-            ds,
+            ds_key,
             models: list[str] = None,
             metrics: list[str] = None,
             **kwargs,
@@ -53,7 +53,7 @@ class Benchmarking:
         self.prepare_df()
 
         # filter for specific models and metrics
-        res = self.results[ds]
+        res = self.results[ds_key]
         res = res[res['metric'].isin(metrics)].copy() if metrics is not None else res
         res = res[res['model_name'].isin(models)].copy() if models is not None else res
 
@@ -88,7 +88,7 @@ class Benchmarking:
             line_dash='model_name',
             line_dash_map=line_dash_map,
             start_angle=72,
-            title=f'Evaluation of Models - Dataset: {ds}',
+            title=f'Evaluation of Models - Dataset: {ds_key}',
             subtitle=f'*higher is better for all metrics',
             hover_name='model_name',
             **kwargs,
