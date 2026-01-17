@@ -2,7 +2,7 @@ from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
 from numpy import ndarray
 from pandas import DataFrame
 from plotly.express import line_polar
-from sklearn.metrics import accuracy_score, roc_auc_score, f1_score
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from torch import Tensor
 
 class Benchmarking:
@@ -25,8 +25,8 @@ class Benchmarking:
 
         self.evaluation[ds][model_name] = {
             'Accuracy': accuracy_score(y_test, y_pred),
-            'AUC': roc_auc_score(y_test, proba_pred),
-            'F1-Score': f1_score(y_test, y_pred),
+            'ROC-AUC': roc_auc_score(y_test, proba_pred),
+            'PR-AUC': average_precision_score(y_test, proba_pred),
             'Demographic Parity': demographic_parity_ratio(y_test, y_pred, sensitive_features=s_test),
             'Equalized Odds': equalized_odds_ratio(y_test, y_pred, sensitive_features=s_test),
         }
@@ -42,7 +42,13 @@ class Benchmarking:
             self.results[ds] = results_ds
         return self.results
 
-    def plot_polar(self, ds, models: list[str] = None, metrics: list[str] = None, **kwargs):
+    def plot_polar(
+            self,
+            ds,
+            models: list[str] = None,
+            metrics: list[str] = None,
+            **kwargs,
+    ):
 
         self.prepare_df()
 
