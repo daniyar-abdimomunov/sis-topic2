@@ -49,9 +49,9 @@ class FairNN(BaseNN):
             X: Tensor,
             y: Tensor,
             s: Tensor | None = None,
-            val_X: Tensor | None  = None,
-            val_y: Tensor | None  = None,
-            val_s: Tensor | None  = None,
+            val_X: Tensor | None = None,
+            val_y: Tensor | None = None,
+            val_s: Tensor | None = None,
             batch_size: int = 128,
             epochs: int = 100,
     ):
@@ -59,33 +59,7 @@ class FairNN(BaseNN):
             raise Exception('Tensor `s` of sensitive attributes must be provided.')
         dataset = TensorDataset(X, y, s)
         train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
-        total_batches = epochs * len(train_loader)
-
-        with tqdm(total=total_batches, unit="batch") as pbar:
-            for epoch in range(epochs):
-                self.model.train()
-                history_epoch= dict()
-
-                for inputs, labels, sens in train_loader:
-                    inputs, labels, sens = inputs.to(self.device).float(), labels.to(self.device).float(), sens.to(self.device).float()
-                    self.optimizer.zero_grad()
-
-                    proba = self.model(inputs)
-                    loss, batch_losses = self.criterion(proba, labels, sens)
-                    loss.backward()
-                    self.optimizer.step()
-
-                    pbar.update(1)
-                    for k, v in batch_losses.items():
-                        v /= len(train_loader)
-                        history_epoch[k] = v + history_epoch[k] if k in history_epoch.keys() else v
-
-                # track validation scores
-                if val_X is not None and val_y is not None:
-                    history_epoch.update(self.val_step(val_X, val_y, val_s))
-
-                self.history.append(history_epoch)
-                pbar.set_postfix({'loss': self.history[-1]['Loss']})
+        self.fit_loop(train_loader, val_X, val_y, val_s, epochs)
         return
 
     def prep_history_plot(self):
