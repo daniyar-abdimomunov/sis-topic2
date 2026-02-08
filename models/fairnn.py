@@ -53,13 +53,14 @@ class FairNN(BaseNN):
             val_y: Tensor | None = None,
             val_s: Tensor | None = None,
             batch_size: int = 128,
-            epochs: int = 100,
+            **kwargs
+
     ):
         if s is None:
             raise Exception('Tensor `s` of sensitive attributes must be provided.')
         dataset = TensorDataset(X, y, s)
         train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
-        self.fit_loop(train_loader, val_X, val_y, val_s, epochs)
+        self.fit_loop(train_loader, val_X, val_y, val_s, **kwargs)
         return
 
     def prep_history_plot(self):
