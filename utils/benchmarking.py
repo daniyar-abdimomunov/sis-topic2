@@ -3,6 +3,8 @@ from numpy import ndarray
 from pandas import DataFrame
 from plotly.express import line_polar
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
+from sklearn.model_selection import StratifiedKFold
+from sklearn.preprocessing import StandardScaler
 from torch import Tensor
 
 class Benchmarking:
@@ -10,6 +12,66 @@ class Benchmarking:
         self.evaluation = dict()
         self.results = dict()
         return
+
+    def k_fold_validation(
+        self,
+        Model,
+        model_name: str,
+        ds_key : str,
+        X: Tensor,
+        y: Tensor,
+        s: Tensor | None = None,
+        n_splits : int = 5,
+        seed: int = 123,
+        model_kwargs : dict = {},
+        fit_kwargs : dict = {},
+    ):
+        models = dict()
+        skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+        for i, (train_index, val_index) in enumerate(skf.split(X, y)):
+            X_train, y_train, s_train = X[train_index], y[train_index], s[train_index]
+            X_val, y_val, s_val = X[val_index], y[val_index], s[val_index]
+
+            standard_scaler = StandardScaler()
+            X_train = Tensor(standard_scaler.fit_transform(X_train))
+            X_val = Tensor(standard_scaler.transform(X_val))
+
+            train_model = Model(input_dim=X_train.shape[1], seed=seed, **model_kwargs)
+            if 's' in train_model.fit.__code__.co_varnames:
+               fit_kwargs['s'] = s_train
+            train_model.fit(
+                X = X_train,
+                y = y_train,
+                val_X = X_val,
+                val_y = y_val,
+                val_s = s_val,
+                **fit_kwargs
+            )
+            fold_name = f'{model_name}-FOLD{i}'
+            models[fold_name] = train_model
+
+            proba_pred = train_model.predict(X_val, output_type='proba')
+            y_pred = train_model.predict(X_val, output_type='labels', threshold=0.5)
+            self.evaluate(
+                ds_key,
+                fold_name,
+                y_val,
+                s_val,
+                y_pred,
+                proba_pred,
+            )
+
+        # aggregate evaluation metrics of all folds
+        res = DataFrame.from_dict(self.evaluation[ds_key]).T
+        ind = res.index.str.startswith(f'{model_name}-FOLD')
+        self.evaluation[ds_key][f'{model_name}'] = res[ind].mean().to_dict()
+
+        # plot evaluation results of each fold and the average
+        model_names = list(models.keys()) + [model_name, 'NN']
+        fig = self.plot_polar(ds_key, models=model_names)
+        fig.show()
+
+        return models
 
     def evaluate(
             self,
