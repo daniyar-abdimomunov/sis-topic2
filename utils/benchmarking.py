@@ -5,7 +5,13 @@ from plotly.express import line_polar
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
-from torch import Tensor
+from torch import isnan, nanmedian, Tensor
+
+def fill_na(X: Tensor):
+    medians = nanmedian(X, dim=0).values
+    nan_mask = isnan(X)
+    X[nan_mask] = medians.expand_as(X)[nan_mask]
+    return X
 
 class Benchmarking:
     def __init__(self):
@@ -31,6 +37,8 @@ class Benchmarking:
         for i, (train_index, val_index) in enumerate(skf.split(X, y)):
             X_train, y_train, s_train = X[train_index], y[train_index], s[train_index]
             X_val, y_val, s_val = X[val_index], y[val_index], s[val_index]
+
+            X_train, X_val = [fill_na(X) for X in [X_train, X_val]]
 
             standard_scaler = StandardScaler()
             X_train = Tensor(standard_scaler.fit_transform(X_train))
