@@ -1,16 +1,19 @@
-from numpy import abs, linspace, trapezoid
-from scipy.stats import gaussian_kde
-from torch import tensor, Tensor
+from torch import abs, device, exp, linspace, pi, sum, tensor, Tensor
 
 from fair_penalties.base import BaseFairPenalty, using_numpy
 
 # adapted ABPC as extension of nn.Model from original implementation  https://github.com/ahxt/new_metric_for_demographic_parity
 class ABPC(BaseFairPenalty):
-    def __init__(self, bw_method='scott', sample_n=5000):
+    def __init__(self, num_grid=2000, sigma=0.05, device: device = device("cpu")):
         super(ABPC, self).__init__()
         self.__name__ = 'ABPC'
-        self.bw_method = bw_method
-        self.sample_n = sample_n
+        self.num_grid = num_grid
+        self.sigma = sigma
+        self.device = device
+
+        # fixed grid from 0 to 1
+        grid = linspace(0, 1, num_grid, device=self.device)
+        self.register_buffer("grid", grid)  # grid shape: [num_grid]
 
     def criterion(self, probs, labels, s):
         # Flatten the input arrays
@@ -26,19 +29,28 @@ class ABPC(BaseFairPenalty):
         if probs_s1.numel() <=1 or probs_s0.numel() <=1:
             return tensor(0.0, device=probs.device)
 
-        # Compute the kernel density estimation (KDE) for each group
-        kde0 = gaussian_kde(probs_s0.detach(), bw_method=self.bw_method)
-        kde1 = gaussian_kde(probs_s1.detach(), bw_method=self.bw_method)
+        # expand distances for broadcast
+        diff1 = self.grid.unsqueeze(1) - probs_s1.unsqueeze(0)
+        diff0 = self.grid.unsqueeze(1) - probs_s0.unsqueeze(0)
 
-        # Generate a set of x values for the integration
-        x = linspace(0, 1, self.sample_n)
+        # Gaussian kernel
+        kde0 = exp(-0.5 * (diff0 / self.sigma) ** 2)
+        kde1 = exp(-0.5 * (diff1 / self.sigma) ** 2)
 
-        # Evaluate the KDEs at the x values
-        kde1_x = kde1(x)
-        kde0_x = kde0(x)
+        # normalize area under kernel (= 1)
+        kde0 = kde0 / (self.sigma * (2 * pi) ** 0.5)
+        kde1 = kde1 / (self.sigma * (2 * pi) ** 0.5)
 
-        # Compute the area between the two KDEs using the trapezoidal rule
-        abpc = trapezoid(abs(kde0_x - kde1_x), x)
+        # average to get density estimate
+        f0 = kde0.mean(dim=1)  # (num_grid,)
+        f1 = kde1.mean(dim=1)
+
+        # difference and L1 area
+        diff_pdf = abs(f0 - f1)
+
+        # approximate integral by sum
+        step = 1.0 / (self.num_grid - 1)
+        abpc = sum(diff_pdf) * step
 
         # Return the computed ABPC value
         return abpc
