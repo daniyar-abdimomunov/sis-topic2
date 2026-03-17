@@ -1,10 +1,14 @@
 from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
-from numpy import ndarray
-from pandas import DataFrame
+import json
+from numpy import ndarray, nan_to_num
+from os import listdir, makedirs
+from pandas import DataFrame, ExcelWriter
 from plotly.express import line_polar
+from re import findall
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
+from time import time
 from torch import isnan, nanmedian, Tensor
 
 def fill_na(X: Tensor):
@@ -14,9 +18,15 @@ def fill_na(X: Tensor):
     return X
 
 class Benchmarking:
-    def __init__(self):
+    def __init__(
+            self,
+            dir: str = 'evaluation',
+            **kwargs,
+        ):
+        makedirs(dir, exist_ok=True)
+        self.dir = dir
         self.evaluation = dict()
-        self.results = dict()
+        self.import_evaluation(dir, **kwargs)
         return
 
     def k_fold_validation(
@@ -68,11 +78,13 @@ class Benchmarking:
                 y_pred,
                 proba_pred,
             )
+            self.save_evaluation(ds_key, fold_name)
 
         # aggregate evaluation metrics of all folds
         res = DataFrame.from_dict(self.evaluation[ds_key]).T
         ind = res.index.str.startswith(f'{model_name}-FOLD')
         self.evaluation[ds_key][f'{model_name}'] = res[ind].mean().to_dict()
+        self.save_evaluation(ds_key, model_name)
 
         # plot evaluation results of each fold and the average
         model_names = list(models.keys()) + [model_name, 'NN']
@@ -97,20 +109,95 @@ class Benchmarking:
             'Accuracy': accuracy_score(y_test, y_pred),
             'ROC-AUC': roc_auc_score(y_test, proba_pred),
             'PR-AUC': average_precision_score(y_test, proba_pred),
-            'Demographic Parity': demographic_parity_ratio(y_test, y_pred, sensitive_features=s_test),
-            'Equalized Odds': equalized_odds_ratio(y_test, y_pred, sensitive_features=s_test),
+            'Demographic Parity': nan_to_num(demographic_parity_ratio(y_test, y_pred, sensitive_features=s_test)),
+            'Equalized Odds': nan_to_num(equalized_odds_ratio(y_test, y_pred, sensitive_features=s_test)),
         }
+
         return
 
-    def prepare_df(self):
+    def save_evaluation(self, ds_key:str, model_name:str, evaluation: dict = None):
+        """
+        save evaluation of a given model as a .json file
+        """
+        evaluation = self.evaluation[ds_key][model_name] if evaluation is None else evaluation
+        now = int(time())
+        with open(f'{self.dir}/{ds_key}_{model_name}_{now}.json', 'w') as f:
+            json.dump(evaluation, f)
+        return
+
+    def import_evaluation(
+            self,
+            dir: str = None,
+            ds_key: str | list[str] = '',
+            model_name: str | list[str] = ''
+    ):
+        """
+        import evaluations from directory
+        """
+        dir = self.dir if dir is None else dir
+        ds_key = [ds_key] if type(ds_key) is str else ds_key
+        model_name = [model_name] if type(model_name) is str else model_name
+
+        files = listdir(dir)
+        files = [
+            file for file in files
+             if file.endswith('.json')
+             and file.startswith(tuple(ds_key))
+             and any(mn in file for mn in model_name)
+        ]
+
+        for file in files :
+            full_filename = "%s/%s" % (dir, file)
+            ds_key, model_name, _ = findall('^([^_]+)_([^_]+)_([^_]+)$', file)[0]
+
+            if ds_key not in self.evaluation.keys():
+                self.evaluation[ds_key] = dict()
+
+            with open(full_filename, 'r') as fi:
+                self.evaluation[ds_key][model_name] = json.load(fi)
+        return
+
+    def save_xlsx(self):
+        """
+        export evaluations to Excel spreadsheet
+        """
+        df = self.prepare_df()
+        now = int(time())
+        with ExcelWriter(f'{self.dir}/evaluation_{now}.xlsx') as writer:
+            for ds_key in df:
+                df[ds_key].to_excel(
+                    writer,
+                    sheet_name=ds_key,
+                    header=True,
+                    index=True
+                )
+        return
+
+    def prepare_df(self, format: str = 'wide'):
+        if format == 'wide':
+            return self._prepare_wide_df()
+        elif format == 'long':
+            return self._prepare_long_df()
+        else:
+            print("format must be either: ['wide', 'long']")
+        return
+
+    def _prepare_wide_df(self):
+        dfs = dict()
+        for ds_key in self.evaluation:
+            dfs[ds_key] = DataFrame.from_dict(self.evaluation[ds_key]).T
+        return dfs
+
+    def _prepare_long_df(self):
+        dfs = dict()
         for ds_key in self.evaluation.keys():
-            results_ds = DataFrame.from_dict(self.evaluation[ds_key])
-            results_ds = results_ds.reset_index(names=['metric'])
-            results_ds = results_ds.fillna(0)
-            results_ds = results_ds.melt(id_vars=['metric'], var_name='model_name', value_name='value')
-            results_ds = results_ds.reset_index(drop=True)
-            self.results[ds_key] = results_ds
-        return self.results
+            df_ds = DataFrame.from_dict(self.evaluation[ds_key])
+            df_ds = df_ds.reset_index(names=['metric'])
+            df_ds = df_ds.fillna(0)
+            df_ds = df_ds.melt(id_vars=['metric'], var_name='model_name', value_name='value')
+            df_ds = df_ds.reset_index(drop=True)
+            dfs[ds_key] = df_ds
+        return dfs
 
     def plot_polar(
             self,
@@ -121,10 +208,10 @@ class Benchmarking:
             **kwargs,
     ):
 
-        self.prepare_df()
+        dfs = self.prepare_df(format='long')
 
         # filter for specific models and metrics
-        res = self.results[ds_key]
+        res = dfs[ds_key]
         res = res[res['metric'].isin(metrics)].copy() if metrics is not None else res
         res = res[res['model_name'].isin(models)].copy() if models is not None else res
 

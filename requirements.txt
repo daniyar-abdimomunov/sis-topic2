@@ -2,6 +2,7 @@ fairlearn
 jupyterlab
 numpy
 matplotlib
+openpyxl
 pandas
 plotly
 scikit-learn
