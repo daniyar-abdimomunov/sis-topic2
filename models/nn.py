@@ -10,6 +10,8 @@ from torch.optim import Adam
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
 
+from fair_penalties.base import BaseFairPenalty
+
 class EarlyStopping:
     def __init__(
             self,
@@ -90,17 +92,63 @@ class BaseNN(Module):
         batch_losses = {'Loss' : loss.item()}
         return loss, batch_losses
 
-    def fit_loop(
+    def penalised(
             self,
-            train_loader: DataLoader,
+            criterion,
+            l: BaseFairPenalty,
+            penalty_lambda: float = 0.1,
+    ):
+        def penalised_criterion(
+                proba: Tensor,
+                labels: Tensor,
+                s: Tensor,
+        ):
+            base_loss, batch_losses = criterion(proba, labels)
+            fair_penalty = penalty_lambda * l(proba, labels, s)
+            loss = base_loss + fair_penalty
+
+            batch_losses = {
+                'Loss': loss.item(),
+                'Base Loss': base_loss.item(),
+                l.__name__: fair_penalty.item(),
+            }
+            return loss, batch_losses
+
+        return penalised_criterion
+
+    def fit(
+            self,
+            X: Tensor,
+            y: Tensor,
+            s: Tensor | None = None,
             val_X: Tensor | None = None,
             val_y: Tensor | None = None,
             val_s: Tensor | None = None,
-            epochs: int = 100,
+            batch_size: int = 128,
+            epochs: int = 200,
             patience: int | None = None,
             min_delta: float | None = 0,
             min_epoch: int = 0,
+            Penalty: BaseFairPenalty = None,
+            penalty_lambda: float = 0.5,
     ):
+        # setup training
+        penalised = Penalty and s is not None and penalty_lambda != 0
+        if penalised:
+            self.criterion = self.penalised(self.criterion, Penalty, penalty_lambda)
+
+        # prepare data and batches
+        tensors = [
+            tensor
+            for tensor in [
+                X,
+                y,
+                *([s] if penalised else []),
+            ]
+        ]
+        tensor_dataset = TensorDataset(*tensors)
+        train_loader = DataLoader(tensor_dataset, batch_size=batch_size, shuffle=True, drop_last=True)
+
         # early-stopping variables
         if patience is not None and min_delta is not None:
             early_stopping = EarlyStopping(patience=patience, min_delta=min_delta, min_epoch=min_epoch)
@@ -137,21 +185,6 @@ class BaseNN(Module):
 
                 self.history.append(history_epoch)
                 pbar.set_postfix({'loss': self.history[-1]['Loss']})
-        return
-
-    def fit(
-            self,
-            X,
-            y,
-            val_X: Tensor | None = None,
-            val_y: Tensor | None = None,
-            val_s: Tensor | None = None,
-            batch_size: int = 128,
-            **kwargs
-    ):
-        dataset = TensorDataset(X, y)
-        train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
-        self.fit_loop(train_loader, val_X, val_y, val_s, **kwargs)
         return
 
     def val_step(

@@ -55,11 +55,10 @@ class Benchmarking:
             X_val = Tensor(standard_scaler.transform(X_val))
 
             train_model = Model(input_dim=X_train.shape[1], seed=seed, **model_kwargs)
-            if 's' in train_model.fit.__code__.co_varnames:
-               fit_kwargs['s'] = s_train
             train_model.fit(
                 X = X_train,
                 y = y_train,
+                s = s_train,
                 val_X = X_val,
                 val_y = y_val,
                 val_s = s_val,
