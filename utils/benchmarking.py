@@ -37,7 +37,7 @@ class Benchmarking:
         X: Tensor,
         y: Tensor,
         s: Tensor | None = None,
-        n_splits : int = 5,
+        n_splits : int = 4,
         seed: int = 123,
         model_kwargs : dict = {},
         fit_kwargs : dict = {},
@@ -203,7 +203,7 @@ class Benchmarking:
             ds_key,
             models: list[str] = None,
             metrics: list[str] = None,
-            start_angle: int = 72,
+            start_angle: int = 45,
             **kwargs,
     ):
 
@@ -211,6 +211,7 @@ class Benchmarking:
 
         # filter for specific models and metrics
         res = dfs[ds_key]
+        metrics = ['ROC-AUC', 'PR-AUC', 'Demographic Parity', 'Equalized Odds'] if metrics is None else metrics
         res = res[res['metric'].isin(metrics)].copy() if metrics is not None else res
         res = res[res['model_name'].isin(models)].copy() if models is not None else res
 
