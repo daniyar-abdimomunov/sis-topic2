@@ -9,6 +9,7 @@ from torch.nn import BCELoss, Dropout, GELU, Linear, Module, Sequential, Sigmoid
 from torch.optim import Adam
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
+from typing import Callable, Optional
 
 from fair_penalties.base import BaseFairPenalty
 
@@ -24,13 +25,14 @@ class EarlyStopping:
         self.min_epoch = min_epoch
         self.counter = 0
         self.best_score = None
+        return
 
     def __call__(
             self,
             model,
             epoch,
             val_score,
-    ):
+    ) -> bool:
         if self.best_score is None:
             self.best_score = val_score
             self.best_weights = deepcopy(model.state_dict())
@@ -46,7 +48,7 @@ class EarlyStopping:
         return False
 
 
-class BaseNN(Module):
+class FairNN(Module):
     def __init__(
             self,
             input_dim: int,
@@ -55,7 +57,7 @@ class BaseNN(Module):
             device: device = device("cpu"),
             seed: int = None,
     ):
-        super(BaseNN, self).__init__()
+        super(FairNN, self).__init__()
         self.device = device
         manual_seed(seed) if seed is not None else None
 
@@ -76,7 +78,6 @@ class BaseNN(Module):
         self.model = Sequential(*layers)
         self.model.to(self.device)
         self.loss = BCELoss()
-        self.optimizer = Adam(self.model.parameters())
         self.history = list(dict())
         return
 
@@ -87,7 +88,7 @@ class BaseNN(Module):
             self,
             proba: Tensor,
             labels: Tensor,
-    ):
+    ) -> (Tensor, dict):
         loss = self.loss(proba, labels)
         batch_losses = {'Loss' : loss.item()}
         return loss, batch_losses
@@ -96,13 +97,13 @@ class BaseNN(Module):
             self,
             criterion,
             l: BaseFairPenalty,
-            penalty_lambda: float = 0.1,
-    ):
+            penalty_lambda: float,
+    ) -> Callable:
         def penalised_criterion(
                 proba: Tensor,
                 labels: Tensor,
                 s: Tensor,
-        ):
+        ) -> (Tensor, dict):
             base_loss, batch_losses = criterion(proba, labels)
             fair_penalty = penalty_lambda * l(proba, labels, s)
             loss = base_loss + fair_penalty
@@ -120,26 +121,35 @@ class BaseNN(Module):
             self,
             X: Tensor,
             y: Tensor,
-            s: Tensor | None = None,
-            val_X: Tensor | None = None,
-            val_y: Tensor | None = None,
-            val_s: Tensor | None = None,
+            s: Optional[Tensor] = None,
+            val_X: Optional[Tensor] = None,
+            val_y: Optional[Tensor] = None,
+            val_s: Optional[Tensor] = None,
             batch_size: int = 128,
             epochs: int = 200,
-            patience: int | None = None,
-            min_delta: float | None = 0,
-            min_epoch: int = 0,
-            Penalty: BaseFairPenalty = None,
+            early_stopping: Optional[dict | bool] = True,
             penalty_lambda: float = 0.5,
-    ):
-        # setup training
+            Penalty: type[BaseFairPenalty] = None,
+            penalty_kwargs: Optional[dict] = {},
+    ) -> None:
+        # setup optimizer
+        optimizer = Adam(self.model.parameters())
+
+        # setup criterion
         penalised = Penalty and s is not None and penalty_lambda != 0
-        if penalised:
-            self.criterion = self.penalised(self.criterion, Penalty, penalty_lambda)
+        criterion = self.penalised(self.criterion, Penalty(**penalty_kwargs), penalty_lambda) if penalised else self.criterion
+
+        # setup validation
+        validation = val_X is not None and val_y is not None and val_s is not None
+
+        # setup early-stopping
+        early_stopping = EarlyStopping(
+            **early_stopping if type(early_stopping) == dict else {}
+        ) if validation and early_stopping else False
 
         # prepare data and batches
         tensors = [
-            tensor
+            tensor.to(self.device).float()
             for tensor in [
                 X,
                 y,
@@ -149,27 +159,19 @@ class BaseNN(Module):
         tensor_dataset = TensorDataset(*tensors)
         train_loader = DataLoader(tensor_dataset, batch_size=batch_size, shuffle=True, drop_last=True)
 
-        # early-stopping variables
-        if patience is not None and min_delta is not None:
-            early_stopping = EarlyStopping(patience=patience, min_delta=min_delta, min_epoch=min_epoch)
-        else:
-            early_stopping = None
-
+        # train model
+        self.model.train()
         total_batches = epochs * len(train_loader)
         with tqdm(total=total_batches, unit="batch") as pbar:
             for epoch in range(epochs):
-                self.model.train()
                 history_epoch= dict()
-
-                for batch in train_loader:
-                    batch = [d.to(self.device).float() for d in batch]
-                    inputs = batch.pop(0)
-                    self.optimizer.zero_grad()
+                for inputs, *batch in train_loader:
+                    optimizer.zero_grad()
 
                     proba = self.model(inputs)
-                    loss, batch_losses = self.criterion(proba, *batch)
+                    loss, batch_losses = criterion(proba, *batch)
                     loss.backward()
-                    self.optimizer.step()
+                    optimizer.step()
 
                     pbar.update(1)
                     for k, v in batch_losses.items():
@@ -177,9 +179,10 @@ class BaseNN(Module):
                         history_epoch[k] = v + history_epoch[k] if k in history_epoch.keys() else v
 
                 # track validation scores, perform early stopping
-                if val_X is not None and val_y is not None:
+                if validation:
                     val_score, evaluation = self.val_step(val_X, val_y, val_s)
                     history_epoch.update(evaluation)
+                    # stop training if early stopping criteria are met
                     if early_stopping and early_stopping(self.model, epoch, val_score):
                         return
 
@@ -193,17 +196,19 @@ class BaseNN(Module):
             val_y: Tensor | ndarray,
             val_s: Tensor | ndarray ,
             threshold: float = 0.5,
-    ):
+    ) -> (float, dict[str, float]):
         self.model.eval()
         val_proba = self.model(val_X).detach().numpy()
         val_label = val_proba >= threshold
 
+        # calculate individual evaluation metrics
         acc = accuracy_score(val_y, val_label)
         roc_auc  = roc_auc_score(val_y, val_proba)
         pr_auc = average_precision_score(val_y, val_proba)
         dp = nan_to_num(demographic_parity_ratio(val_y, val_label, sensitive_features=val_s))
         eo = nan_to_num(equalized_odds_ratio(val_y, val_label, sensitive_features=val_s))
 
+        # aggregate evaluation metrics
         val_score = 0.25 * (roc_auc + pr_auc + dp + eo)
 
         evaluation = {
@@ -215,9 +220,10 @@ class BaseNN(Module):
             'Eval Score': val_score,
         }
 
+        self.model.train()
         return val_score, evaluation
 
-    def prep_history_plot(self):
+    def plot_history(self) -> None:
         h = DataFrame(self.history)
 
         val_cols = [col for col in h.columns if col.lower().startswith('eval')]
@@ -245,10 +251,7 @@ class BaseNN(Module):
         fig.update_layout(
             title='Training History',
             xaxis_title='Epoch')
-        return fig
 
-    def plot_history(self):
-        fig = self.prep_history_plot()
         fig.show()
         return
 
