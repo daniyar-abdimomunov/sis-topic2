@@ -2,7 +2,7 @@ from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
 import json
 from numpy import nanmedian, nan_to_num
 from os import listdir, makedirs
-from pandas import  ExcelWriter
+from pandas import  concat, ExcelWriter
 from plotly.express import line_polar
 from plotly.graph_objects import Figure
 from re import findall
@@ -10,7 +10,7 @@ from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_sco
 from sklearn.model_selection import StratifiedKFold
 from time import time
 from torch import isnan, nanmedian as torch_nanmedian, Tensor
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from utils.fairness_algorithms import *
 
@@ -50,6 +50,8 @@ class Benchmarking:
         seed: int = None,
         model_kwargs: dict = {},
         fit_kwargs: dict = {},
+        pre_processing: tuple[(Callable[[tuple[BinaryLabelDataset]], tuple[BinaryLabelDataset]])] = (standard_scaling, ),
+        post_processing: tuple[Callable[[BinaryLabelDataset], BinaryLabelDataset]] = (),
     ) -> dict[str, Any]:
         models = dict()
         skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -66,6 +68,12 @@ class Benchmarking:
             X_train = standard_scaler.fit_transform(X_train)
             X_val = standard_scaler.transform(X_val)
 
+            # apply reweighing
+            if reweighing in pre_processing:
+                blc_dataset_train = prepare_binary_label_dataset(X_train, y_train, s_train)
+                blc_dataset_train = reweighing(blc_dataset_train)
+                fit_kwargs.update({'sample_weight': blc_dataset_train.instance_weights})
+
             # train model with fold data
             train_model = Model(input_dim=X_train.shape[1], seed=seed, **model_kwargs)
             train_model.fit(
@@ -75,6 +83,7 @@ class Benchmarking:
                 val_X = X_val,
                 val_y = y_val,
                 val_s = s_val,
+                epochs=200,
                 **fit_kwargs
             )
             fold_name = f'{model_name}-FOLD{i}'
@@ -83,6 +92,11 @@ class Benchmarking:
             #  evaluate trained model
             proba_pred = train_model.predict_proba(X_val)[:,[1]]
             y_pred = train_model.predict(X_val)
+            if reject_option_classification in post_processing:
+                blc_dataset_val = prepare_binary_label_dataset(X_val, y_val, s_val)
+                blc_dataset_val, _ = reject_option_classification(blc_dataset_val, train_model)
+                y_pred = blc_dataset_val.labels
+
             self.evaluate(
                 ds_key,
                 fold_name,

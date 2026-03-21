@@ -1,3 +1,4 @@
+aif360
 fairlearn
 jupyterlab
 numpy
