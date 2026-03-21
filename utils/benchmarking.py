@@ -63,8 +63,8 @@ class Benchmarking:
 
             # scale data
             standard_scaler = StandardScaler()
-            X_train = Tensor(standard_scaler.fit_transform(X_train))
-            X_val = Tensor(standard_scaler.transform(X_val))
+            X_train = standard_scaler.fit_transform(X_train)
+            X_val = standard_scaler.transform(X_val)
 
             # train model with fold data
             train_model = Model(input_dim=X_train.shape[1], seed=seed, **model_kwargs)
@@ -81,8 +81,8 @@ class Benchmarking:
             models[fold_name] = train_model
 
             #  evaluate trained model
-            proba_pred = train_model.predict(X_val, output_type='proba')
-            y_pred = train_model.predict(X_val, output_type='labels', threshold=0.5)
+            proba_pred = train_model.predict_proba(X_val)[:,[1]]
+            y_pred = train_model.predict(X_val)
             self.evaluate(
                 ds_key,
                 fold_name,
