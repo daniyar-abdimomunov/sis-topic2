@@ -81,8 +81,8 @@ class Benchmarking:
             models[fold_name] = train_model
 
             #  evaluate trained model
-            proba_pred = train_model.predict(X_val, output_type='proba')
-            y_pred = train_model.predict(X_val, output_type='labels', threshold=0.5)
+            proba_pred = train_model.predict_proba(X_val)[:,[1]]
+            y_pred = train_model.predict(X_val)
             self.evaluate(
                 ds_key,
                 fold_name,

@@ -6,6 +6,7 @@ openpyxl
 pandas
 plotly
 scikit-learn
+tensordict
 torch
 tqdm
 ucimlrepo

@@ -4,14 +4,16 @@ from numpy import ndarray, nan_to_num
 from pandas import DataFrame
 from plotly.subplots import make_subplots
 from sklearn.metrics import accuracy_score, roc_auc_score, average_precision_score
-from torch import device, manual_seed, no_grad, Tensor
-from torch.nn import BCELoss, Dropout, GELU, Linear, Module, Sequential, Sigmoid
+from tensordict import TensorDict
+from torch import concat, device, manual_seed, no_grad, Tensor
+from torch.nn import Dropout, GELU, Linear, Module, Sequential, Sigmoid
 from torch.optim import Adam
 from torch.utils.data import DataLoader, TensorDataset
 from tqdm import tqdm
 from typing import Callable, Optional
 
 from fair_penalties.base import BaseFairPenalty
+from fair_penalties.base import _BCELoss
 
 class EarlyStopping:
     def __init__(
@@ -60,6 +62,7 @@ class FairNN(Module):
         super(FairNN, self).__init__()
         self.device = device
         manual_seed(seed) if seed is not None else None
+        self.seed = seed
 
         layers = [
             Linear(input_dim, hidden_units),
@@ -77,7 +80,7 @@ class FairNN(Module):
 
         self.model = Sequential(*layers)
         self.model.to(self.device)
-        self.loss = BCELoss()
+        self.loss = _BCELoss()
         self.history = list(dict())
         return
 
@@ -88,8 +91,9 @@ class FairNN(Module):
             self,
             proba: Tensor,
             labels: Tensor,
+            weight: Optional[Tensor] = None,
     ) -> (Tensor, dict):
-        loss = self.loss(proba, labels)
+        loss = self.loss(proba, labels, weight)
         batch_losses = {'Loss' : loss.item()}
         return loss, batch_losses
 
@@ -119,14 +123,16 @@ class FairNN(Module):
 
     def fit(
             self,
-            X: Tensor,
-            y: Tensor,
-            s: Optional[Tensor] = None,
+            X: Tensor | ndarray,
+            y: Tensor | ndarray,
+            s: Optional[Tensor | ndarray] = None,
+            sample_weight: Optional[Tensor | ndarray] = None,
             val_X: Optional[Tensor] = None,
             val_y: Optional[Tensor] = None,
             val_s: Optional[Tensor] = None,
+            val_sample_weight: Optional[Tensor] = None,
             batch_size: int = 128,
-            epochs: int = 200,
+            epochs: int = 40,
             early_stopping: Optional[dict | bool] = True,
             penalty_lambda: float = 0.5,
             Penalty: type[BaseFairPenalty] = None,
@@ -135,41 +141,64 @@ class FairNN(Module):
         # setup optimizer
         optimizer = Adam(self.model.parameters())
 
+        # prepare data and batches
+        tensor_dict = TensorDict(
+            {
+                'X': Tensor(X).to(self.device).float(),
+                'y': Tensor(y).to(self.device).float(),
+                's': Tensor(s).to(self.device).float() if s is not None else s,
+                'sample_weight': Tensor(sample_weight).to(self.device).float() if sample_weight is not None else sample_weight,
+            },
+            batch_size=X.shape[0],
+        )
+        for k, v in tensor_dict.items():
+            tensor_dict[k] = v.reshape(-1, 1) if len(v.shape) == 1 else v
+        tensor_dict = tensor_dict.filter_non_tensor_data()
+
+        # setup validation
+        validation = val_X is not None and val_y is not None
+        if validation:
+            # prepare data and batches
+            tensor_dict_val = TensorDict(
+                {
+                    'X': Tensor(val_X).to(self.device).float() if val_X is not None else val_X,
+                    'y': Tensor(val_y).to(self.device).float() if val_y is not None else val_y,
+                    's': Tensor(val_s).to(self.device).float() if val_s is not None else val_s,
+                    'sample_weight': Tensor(val_sample_weight).to(
+                        self.device).float() if val_sample_weight is not None else val_sample_weight,
+                },
+                batch_size=val_X.shape[0],
+            )
+            for k, v in tensor_dict_val.items():
+                tensor_dict_val[k] = v.reshape(-1, 1) if len(v.shape) == 1 else v
+            tensor_dict_val = tensor_dict_val.filter_non_tensor_data()
+        else:
+            tensor_dict_val = None
+
         # setup criterion
         penalised = Penalty and s is not None and penalty_lambda != 0
         criterion = self.penalised(self.criterion, Penalty(**penalty_kwargs), penalty_lambda) if penalised else self.criterion
-
-        # setup validation
-        validation = val_X is not None and val_y is not None and val_s is not None
+        tensor_dict.pop('s') if not penalised and 's' in tensor_dict.keys() else None
 
         # setup early-stopping
         early_stopping = EarlyStopping(
             **early_stopping if type(early_stopping) == dict else {}
         ) if validation and early_stopping else False
 
-        # prepare data and batches
-        tensors = [
-            tensor.to(self.device).float()
-            for tensor in [
-                X,
-                y,
-                *([s] if penalised else []),
-            ]
-        ]
-        tensor_dataset = TensorDataset(*tensors)
-        train_loader = DataLoader(tensor_dataset, batch_size=batch_size, shuffle=True, drop_last=True)
-
+        # prepare batches
+        train_loader = DataLoader(tensor_dict, batch_size=batch_size, shuffle=True, drop_last=True, collate_fn=lambda x: x)
         # train model
         self.model.train()
         total_batches = epochs * len(train_loader)
         with tqdm(total=total_batches, unit="batch") as pbar:
             for epoch in range(epochs):
                 history_epoch= dict()
-                for inputs, *batch in train_loader:
+                for batch in train_loader:
+                    inputs = batch.pop('X')
                     optimizer.zero_grad()
 
                     proba = self.model(inputs)
-                    loss, batch_losses = criterion(proba, *batch)
+                    loss, batch_losses = criterion(proba, *batch.values())
                     loss.backward()
                     optimizer.step()
 
@@ -179,8 +208,8 @@ class FairNN(Module):
                         history_epoch[k] = v + history_epoch[k] if k in history_epoch.keys() else v
 
                 # track validation scores, perform early stopping
-                if validation:
-                    val_score, evaluation = self.val_step(val_X, val_y, val_s)
+                if validation and tensor_dict_val is not None:
+                    val_score, evaluation = self.val_step(**tensor_dict_val)
                     history_epoch.update(evaluation)
                     # stop training if early stopping criteria are met
                     if early_stopping and early_stopping(self.model, epoch, val_score):
@@ -192,21 +221,22 @@ class FairNN(Module):
 
     def val_step(
             self,
-            val_X: Tensor,
-            val_y: Tensor | ndarray,
-            val_s: Tensor | ndarray ,
+            X: Tensor | ndarray,
+            y: Tensor | ndarray,
+            s: Optional[Tensor | ndarray] = None,
+            sample_weight: Optional[Tensor] | ndarray = None,
             threshold: float = 0.5,
     ) -> (float, dict[str, float]):
         self.model.eval()
-        val_proba = self.model(val_X).detach().numpy()
+        val_proba = self.model(X).detach().numpy()
         val_label = val_proba >= threshold
 
         # calculate individual evaluation metrics
-        acc = accuracy_score(val_y, val_label)
-        roc_auc  = roc_auc_score(val_y, val_proba)
-        pr_auc = average_precision_score(val_y, val_proba)
-        dp = nan_to_num(demographic_parity_ratio(val_y, val_label, sensitive_features=val_s))
-        eo = nan_to_num(equalized_odds_ratio(val_y, val_label, sensitive_features=val_s))
+        acc = accuracy_score(y, val_label)
+        roc_auc  = roc_auc_score(y, val_proba, sample_weight=sample_weight)
+        pr_auc = average_precision_score(y, val_proba, sample_weight=sample_weight)
+        dp = 0 if s is None else nan_to_num(demographic_parity_ratio(y, val_label, sensitive_features=s, sample_weight=sample_weight))
+        eo = 0 if s is None else nan_to_num(equalized_odds_ratio(y, val_label, sensitive_features=s, sample_weight=sample_weight))
 
         # aggregate evaluation metrics
         val_score = 0.25 * (roc_auc + pr_auc + dp + eo)
@@ -257,17 +287,25 @@ class FairNN(Module):
 
     def predict(
             self,
-            X: Tensor,
-            output_type: str = None,
+            X: Tensor | ndarray,
             threshold: float = 0.5,
-    ) -> Tensor:
+    ) ->  ndarray:
         self.model.eval()
         with no_grad():
-            inputs = X.to(self.device).float()
+            inputs = Tensor(X).to(self.device).float()
             proba = self.model(inputs)
-            if output_type == 'proba':
-                return proba
-            else:
-                preds = (proba >= threshold).float()
-                return preds
+            preds = (proba >= threshold).float()
+            return preds.detach().numpy().squeeze()
+
+    def predict_proba(
+            self,
+            X: Tensor | ndarray,
+    ) ->  ndarray:
+        self.model.eval()
+        with no_grad():
+            inputs = Tensor(X).to(self.device).float()
+            proba = self.model(inputs)
+            proba = concat([proba - 1, proba], axis=1)
+            return proba.detach().numpy()
+
 

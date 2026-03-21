@@ -1,6 +1,16 @@
 from numpy import ndarray
 from torch import Tensor
-from torch.nn import Module
+from torch.nn import Module, BCELoss, functional as F
+
+class _BCELoss(BCELoss):
+    def forward(self, input: Tensor, target: Tensor, weight: Tensor | None = None) -> Tensor:
+        """
+        Runs the forward pass.
+        """
+        return F.binary_cross_entropy(
+            input, target, weight=weight, reduction=self.reduction
+        )
+
 
 class BaseFairPenalty(Module):
     def __init__(self):
