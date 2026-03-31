@@ -208,6 +208,21 @@ class Benchmarking:
                 )
         return
 
+    def evaluation_comparison(
+            self,
+            ds_key: str,
+            baseline_model: str,
+            evaluation_model: list[str] | str,
+            switch_sign: bool = False,
+    ):
+        results = self.prepare_df()
+        diffs = concat([results[ds_key].loc[[baseline_model]], results[ds_key].loc[evaluation_model]])
+        diffs['agg'] = diffs.drop('Accuracy', axis=1).sum(axis=1)
+        if switch_sign:
+            evaluation_model, baseline_model = baseline_model, evaluation_model
+        diffs[[f'Δ{metric}' for metric in diffs.columns]] = diffs.loc[evaluation_model] - diffs.loc[baseline_model]
+        return diffs
+
     def prepare_df(self, format: str = 'wide') -> dict[str, DataFrame]:
         if format == 'wide':
             return self._prepare_wide_df()
