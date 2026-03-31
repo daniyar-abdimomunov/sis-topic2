@@ -1,7 +1,7 @@
 from aif360.datasets import BinaryLabelDataset
 from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
 import json
-from numpy import nanmedian, nan_to_num, ndarray
+from numpy import nan_to_num, ndarray
 from os import listdir, makedirs
 from pandas import concat, DataFrame, ExcelWriter
 from plotly.express import line_polar
@@ -11,22 +11,13 @@ from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_sco
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 from time import time
-from torch import isnan, nanmedian as torch_nanmedian, Tensor
+from torch import Tensor
 from typing import Any, Callable, Optional
 
-from utils.fairness_algorithms import prepare_binary_label_dataset, reject_option_classification, reweighing
-
-def fill_na(X: Tensor | ndarray ) -> Tensor | ndarray:
-    """
-    fill na values in a Tensor or ndarray
-    """
-    if type(X) == Tensor:
-        medians = torch_nanmedian(X, dim=0).values
-        nan_mask = isnan(X)
-        X[nan_mask] = medians.expand_as(X)[nan_mask]
-    elif type(X) == ndarray:
-        X = nan_to_num(X, nan=nanmedian(X))
-    return X
+from src.utils import prepare_binary_label_dataset
+from src.utils.data_processing import fill_na
+from src.postprocessing import reject_option_classification
+from src.preprocessing import reweighing
 
 class Benchmarking:
     def __init__(

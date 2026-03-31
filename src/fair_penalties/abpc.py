@@ -1,6 +1,6 @@
 from torch import abs, device, exp, linspace, pi, sum, tensor, Tensor
 
-from fair_penalties.base import BaseFairPenalty, using_numpy
+from src.fair_penalties.base import BaseFairPenalty, using_numpy
 
 # adapted ABPC as extension of nn.Model from original implementation  https://github.com/ahxt/new_metric_for_demographic_parity
 class ABPC(BaseFairPenalty):

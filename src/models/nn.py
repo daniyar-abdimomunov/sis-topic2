@@ -1,4 +1,3 @@
-from copy import deepcopy
 from fairlearn.metrics import demographic_parity_ratio, equalized_odds_ratio
 from numpy import ndarray, nan_to_num
 from pandas import DataFrame
@@ -8,47 +7,13 @@ from tensordict import TensorDict
 from torch import concat, device, manual_seed, no_grad, Tensor
 from torch.nn import Dropout, GELU, Linear, Module, Sequential, Sigmoid
 from torch.optim import Adam
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader
 from tqdm import tqdm
 from typing import Callable, Optional
 
-from fair_penalties.base import BaseFairPenalty
-from fair_penalties.base import _BCELoss
-
-class EarlyStopping:
-    def __init__(
-            self,
-            patience: int = 30,
-            min_delta: float = 0,
-            min_epoch: int = 0,
-    ):
-        self.patience = patience
-        self.min_delta = min_delta
-        self.min_epoch = min_epoch
-        self.counter = 0
-        self.best_score = None
-        return
-
-    def __call__(
-            self,
-            model,
-            epoch,
-            val_score,
-    ) -> bool:
-        if self.best_score is None:
-            self.best_score = val_score
-            self.best_weights = deepcopy(model.state_dict())
-        elif val_score < self.best_score + self.min_delta:
-            self.counter += 1
-            if self.counter >= self.patience and epoch > self.min_epoch:
-                model.load_state_dict(self.best_weights)
-                return True
-        else:
-            self.best_score = val_score
-            self.best_weights = deepcopy(model.state_dict())
-            self.counter = 0
-        return False
-
+from src.fair_penalties.base import BaseFairPenalty
+from src.utils.early_stopping import EarlyStopping
+from src.utils._BCELoss import _BCELoss as BCELoss
 
 class FairNN(Module):
     def __init__(
@@ -80,7 +45,7 @@ class FairNN(Module):
 
         self.model = Sequential(*layers)
         self.model.to(self.device)
-        self.loss = _BCELoss()
+        self.loss = BCELoss()
         self.history = list(dict())
         return
 

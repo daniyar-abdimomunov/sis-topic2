@@ -1,6 +1,6 @@
 from torch import abs, mean, log, tensor,Tensor
 
-from fair_penalties.base import BaseFairPenalty, using_numpy
+from src.fair_penalties.base import BaseFairPenalty, using_numpy
 
 class LEO(BaseFairPenalty):
     def __init__(self, eps=1e-8):

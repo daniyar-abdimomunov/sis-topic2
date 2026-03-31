@@ -1,6 +1,6 @@
 from torch import diag, exp, mm, tensor, Tensor
 
-from fair_penalties.base import BaseFairPenalty, using_numpy
+from src.fair_penalties.base import BaseFairPenalty, using_numpy
 
 def rbf_kernel(x, y, gamma=None):
         """
